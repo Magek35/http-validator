@@ -3,16 +3,22 @@ import zlib
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-app = FastAPI(title="HTTP File Validator")
+app = FastAPI(
+    title="HTTP File Validator",
+    description="HTTP-валидатор больших файлов с потоковым чтением",
+    version="1.0.0"
+)
 
-# Ограничения
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 МБ
-CHUNK_SIZE = 64 * 1024            # читаем по 64 КБ
+# Максимальный размер файла: 10 МБ
+MAX_FILE_SIZE = 10 * 1024 * 1024
+
+# Размер порции для чтения файла: 64 КБ
+CHUNK_SIZE = 64 * 1024
 
 
 @app.post("/upload")
 async def upload_file(request: Request):
-    # Проверяем Content-Length
+    # Проверяем заголовок Content-Length
     content_length = request.headers.get("content-length")
 
     if content_length is None:
@@ -24,21 +30,27 @@ async def upload_file(request: Request):
         return error_response(400, "Content-Length должен быть числом")
 
     if content_length < 0:
-        return error_response(400, "Content-Length не может быть отрицательным")
+        return error_response(
+            400,
+            "Content-Length не может быть отрицательным"
+        )
 
     if content_length > MAX_FILE_SIZE:
-        return error_response(413, "Файл слишком большой. Максимум: 10 МБ")
+        return error_response(
+            413,
+            "Файл слишком большой. Максимум: 10 МБ"
+        )
 
-    # Проверяем Content-Type
+    # Проверяем заголовок Content-Type
     content_type = request.headers.get("content-type", "")
 
-    if "application/octet-stream" not in content_type:
+    if content_type != "application/octet-stream":
         return error_response(
             415,
             "Content-Type должен быть application/octet-stream"
         )
 
-    # Проверяем кастомный заголовок
+    # Проверяем кастомный заголовок X-Validate-Mode
     validate_mode = request.headers.get("x-validate-mode", "").lower()
 
     if validate_mode not in ("text", "binary"):
@@ -52,15 +64,18 @@ async def upload_file(request: Request):
     file_start = b""
 
     try:
-        # Читаем файл по кусочкам, а не целиком
+        # Читаем тело запроса порциями, а не целиком
         async for chunk in request.stream():
             total_size += len(chunk)
 
-            # Если файл оказался больше разрешённого
+            # Проверяем лимит во время чтения
             if total_size > MAX_FILE_SIZE:
-                return error_response(413, "Файл слишком большой. Максимум: 10 МБ")
+                return error_response(
+                    413,
+                    "Файл слишком большой. Максимум: 10 МБ"
+                )
 
-            # Запоминаем начало файла для проверки магических байтов
+            # Сохраняем только начало файла для проверки магических байтов
             if len(file_start) < 10:
                 file_start += chunk
 
@@ -68,7 +83,10 @@ async def upload_file(request: Request):
             crc = zlib.crc32(chunk, crc)
 
     except Exception:
-        return error_response(500, "Внутренняя ошибка при чтении файла")
+        return error_response(
+            500,
+            "Внутренняя ошибка при чтении файла"
+        )
 
     # Проверяем, что файл не пустой
     if total_size == 0:
@@ -86,29 +104,34 @@ async def upload_file(request: Request):
         try:
             file_start.decode("utf-8")
         except UnicodeDecodeError:
-            return error_response(422, "Файл не является корректным UTF-8 текстом")
+            return error_response(
+                422,
+                "Файл не является корректным UTF-8 текстом"
+            )
 
-        result = {
-            "status": "ok",
-            "mode": "text",
-            "size": total_size,
-            "crc32": crc
-        }
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": "ok",
+                "mode": "text",
+                "size": total_size,
+                "crc32": crc
+            }
+        )
 
     # Валидация бинарного файла
-    else:
-        # Проверяем магические байты PDF
-        if not file_start.startswith(b"%PDF-"):
-            return error_response(422, "Файл не является PDF")
+    if not file_start.startswith(b"%PDF-"):
+        return error_response(422, "Файл не является PDF")
 
-        result = {
+    return JSONResponse(
+        status_code=200,
+        content={
             "status": "ok",
             "mode": "binary",
             "size": total_size,
             "crc32": crc
         }
-
-    return JSONResponse(status_code=200, content=result)
+    )
 
 
 def error_response(status_code: int, message: str):
