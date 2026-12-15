@@ -20,8 +20,8 @@ CHUNK_SIZE = 64 * 1024
 
 @app.post("/upload")
 async def upload_file(request: Request):
-    # Сначала проверка заголовок, тело ещё не читали - так проще отсечь плохой запрос
-    # Проверяка заголовок Content-Length
+    # Сначала проверка заголовка, тело ещё не читали - так проще отсечь плохой запрос
+    # Проверка заголовка Content-Length
     content_length = request.headers.get("content-length")
 
     # нет длины - не знаем, сколько ждать -> 400 (ошибка клиента)
